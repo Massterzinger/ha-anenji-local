@@ -4,8 +4,9 @@ A Home Assistant integration that reads an **Anenji hybrid inverter through its 
 EyBond / SmartESS Wi-Fi stick, on your local network only**. There is no cloud and no
 account, and you don't need to open the inverter or make a cable.
 
-It can change exactly one setting, the **max grid (AC) charge current**, and only on
-inverter models where writing has been verified on real hardware.
+It can also change the **source priorities, charge currents and battery voltages**, but
+only on inverter models where writing has been verified on real hardware. Every change is
+checked against the inverter's other settings and read back.
 
 > Not affiliated with Anenji, EyBond or SmartESS. Use at your own risk.
 
@@ -22,11 +23,14 @@ that connection, one request at a time.
 
 The register layout is chosen from the protocol number the inverter reports (register 184).
 
-| Inverter | Device type | Protocol | Readings | Max grid charge current |
+| Inverter | Device type | Protocol | Readings | Changing settings |
 |---|---|---|---|---|
 | Anenji ANJ-6200 (48 V) | `0x3700` | 1 | tested | tested, read back |
-| Other SMG II units reporting protocol 1, 2 or 11 | any | 1, 2, 11 | expected to work, untested here | read-only |
+| Other SMG II units reporting protocol 1, 2 or 11 | any | 1, 2, 11 | expected to work, untested here | refused (values shown) |
 | Protocols 3-6 (e.g. ANJ-11KW) | - | 3-6 | not supported | - |
+
+On protocol 2 the source priorities are numbered differently, so those two controls stay
+unavailable there.
 
 Your inverter is not listed, or the values look wrong? Please open an issue
 (see [Adding your inverter](#adding-your-inverter)). For other EyBond-connected
@@ -78,21 +82,46 @@ ha-dessmonitor's local mode or a local cloud bridge, disable it first.
   output voltage, current, frequency and load; battery voltage, current, power and state
   of charge; PV voltage, current, power and charging power; DC bus voltage; temperatures;
   fault code.
-- **Settings, read-only:** output and charger source priority, battery type, bulk and
-  float voltages, cut-off and transfer voltages, max charge current, SOC thresholds.
-- **Control:** *Max grid charge current* (2-80 A, 1 A steps).
+- **Settings, read-only:** battery type, SOC thresholds.
+- **Controls:** see the next section.
 - **Binary sensors:** *Wi-Fi stick connected*, *Problem* (fault mode or fault code).
 
-## The max grid charge current control
+## Changing settings
 
-- It's only available on inverter models listed as tested above. Elsewhere it shows as
-  unavailable.
-- It's limited to 2-80 A and never above the inverter's max total charge current.
-- If the inverter already holds the value, nothing is written. Otherwise the value is
-  written with Modbus function 16 and read back. A write the inverter refuses or doesn't
-  apply is reported as an error, never shown as a success.
-- At most one change every 10 seconds, because settings are stored in the inverter's
-  non-volatile memory. Don't build automations that change it every few seconds.
+| Control | Register | Allowed | Also checked |
+|---|---|---|---|
+| Output source priority | 301 | UTI, SOL, SBU, SUB | |
+| Charger source priority | 331 | CSO, SNU, OSO | |
+| Max charge current | 332 | 10-120 A, 1 A steps | not below max grid charge current |
+| Max grid charge current | 333 | 2-80 A, 1 A steps | not above max charge current |
+| Bulk charge voltage | 324 | 48.0-58.4 V | battery type USR; at least float; below the over-voltage protection |
+| Float charge voltage | 325 | 48.0-58.4 V | battery type USR; at most bulk |
+| Back-to-battery voltage | 326 | 0, or 48.0-58.4 V | above back-to-grid; at most bulk |
+| Back-to-grid voltage | 327 | 44.0-56.0 V | above cut-off; below back-to-battery |
+| Low battery cut-off voltage | 329 | 40.0-48.0 V | below back-to-grid |
+
+- **Back-to-battery 0** is the inverter's *FUL* setting: return to battery only once it is
+  fully charged.
+- **Limits:** they're conservative bounds for a 48 V battery bank, because no published
+  source gives this model's own limits. The inverter applies its own on top, and refuses
+  values outside them.
+- **Battery settings:** check your battery's datasheet before changing voltages. Wrong
+  values can damage the battery.
+- **How a change happens:**
+  1. All settings are read again, so the checks use current values, including changes
+     made on the inverter's panel.
+  2. If the inverter already holds the value, nothing is written.
+  3. Otherwise the value is written with Modbus function 16 and read back. A write the
+     inverter refuses or doesn't apply is reported as an error, never shown as a success.
+- **Existing conflicts:** if the inverter is already set up inconsistently, other changes
+  still work; only a change that creates a new conflict is refused.
+- **Some changes need a particular mode:** the inverter may refuse a setting in its
+  current working mode (for example while charging). The error says so.
+- **Rate limit:** each setting can change at most once every 10 seconds, because settings
+  are stored in the inverter's non-volatile memory. Don't build automations that change
+  them every few seconds.
+- **Unverified models:** the controls show their values, but changing them is refused
+  with an error.
 
 ## Security notes
 
@@ -119,9 +148,9 @@ Open an issue with:
 1. the diagnostics download (see above);
 2. a photo of the inverter's screen next to the same readings in Home Assistant.
 
-To verify a write for a new model, a same-value write test is in
-[`tools/write_harness.py`](tools/write_harness.py). It writes the value the inverter
-already holds and reads it back, so nothing changes.
+To verify writes for a new model, a same-value write test is in
+[`tools/write_harness.py`](tools/write_harness.py). For every writable register it writes
+the value the inverter already holds and reads it back, so nothing changes.
 
 ## Development
 

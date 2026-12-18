@@ -153,6 +153,139 @@ class RegisterMap(unittest.TestCase):
     def test_fault_code_is_32_bit(self):
         self.assertEqual(p.decode_faults([0x0001, 0x0002])["fault_code"], 0x00010002)
 
+    def test_settings_by_register_round_trip(self):
+        held = p.settings_by_register(SETTINGS_300_343)
+        self.assertEqual((held[300], held[333], held[343]), (0, 500, 20))
+        self.assertEqual(p.settings_words(held), SETTINGS_300_343)
+        with self.assertRaises(p.ProtocolError):
+            p.settings_by_register(SETTINGS_300_343[:-1])
+
+
+def number(key: str) -> p.NumberSetting:
+    return next(s for s in p.NUMBER_SETTINGS if s.key == key)
+
+
+def select(key: str) -> p.SelectSetting:
+    return next(s for s in p.SELECT_SETTINGS if s.key == key)
+
+
+# Reference capture: bulk 56.4, float 54.8, back-to-battery FUL (0),
+# back-to-grid 46.0, cut-off 42.0, over-voltage 63.0, 120 A / 50 A, type USR.
+HELD = p.settings_by_register(SETTINGS_300_343)
+
+
+class SettingTable(unittest.TestCase):
+    def test_registers_and_keys_are_unique_and_decoded(self):
+        settings = p.NUMBER_SETTINGS + p.SELECT_SETTINGS
+        self.assertEqual(len({s.register for s in settings}), len(settings))
+        decoded = p.decode_settings(SETTINGS_300_343)
+        for s in settings:
+            self.assertIn(s.key, decoded)
+            self.assertTrue(p.SETTINGS_FIRST <= s.register <= p.SETTINGS_LAST)
+
+    def test_reference_values_are_within_their_ranges(self):
+        for s in p.NUMBER_SETTINGS:
+            with self.subTest(s.key):
+                self.assertEqual(p.number_to_raw(s, HELD[s.register] / p.SCALE), HELD[s.register])
+        self.assertEqual(p._violations(HELD), {})
+
+    def test_reference_options(self):
+        self.assertEqual(p.raw_to_option(select("output_priority"), HELD[301]), "sub")
+        self.assertEqual(p.raw_to_option(select("charger_priority"), HELD[331]), "snu")
+        self.assertIsNone(p.raw_to_option(select("charger_priority"), 0))
+        self.assertIsNone(p.raw_to_option(select("charger_priority"), None))
+        self.assertEqual(p.option_to_raw(select("output_priority"), "sbu"), 2)
+        with self.assertRaises(p.SettingRejected):
+            p.option_to_raw(select("output_priority"), "suf")
+
+
+class NumberToRaw(unittest.TestCase):
+    def test_scaling(self):
+        self.assertEqual(p.number_to_raw(number("bulk_charge_voltage"), 56.4), 564)
+        self.assertEqual(p.number_to_raw(number("max_ac_charge_current"), 30), 300)
+
+    def test_step(self):
+        for key, value in (("bulk_charge_voltage", 56.45), ("max_charge_current", 60.5)):
+            with self.subTest(key), self.assertRaises(p.SettingRejected):
+                p.number_to_raw(number(key), value)
+
+    def test_range(self):
+        cases = (
+            ("bulk_charge_voltage", 58.5),
+            ("bulk_charge_voltage", 47.9),
+            ("float_charge_voltage", 60.0),
+            ("low_dc_cutoff_voltage", 39.9),
+            ("back_to_grid_voltage", 43.9),
+            ("max_charge_current", 121),
+            ("max_ac_charge_current", 1),
+            ("max_ac_charge_current", 0),
+        )
+        for key, value in cases:
+            with self.subTest(key=key, value=value), self.assertRaises(p.SettingRejected):
+                p.number_to_raw(number(key), value)
+
+    def test_range_message(self):
+        with self.assertRaisesRegex(p.SettingRejected, r"48\.0-58\.4 V$"):
+            p.number_to_raw(number("bulk_charge_voltage"), 60)
+        with self.assertRaisesRegex(p.SettingRejected, r" 2-80 A$"):
+            p.number_to_raw(number("max_ac_charge_current"), 90)
+
+    def test_zero_means_full_only_where_allowed(self):
+        self.assertEqual(p.number_to_raw(number("back_to_battery_voltage"), 0), 0)
+        with self.assertRaises(p.SettingRejected):
+            p.number_to_raw(number("back_to_battery_voltage"), 47.9)
+        with self.assertRaises(p.SettingRejected):
+            p.number_to_raw(number("back_to_grid_voltage"), 0)
+
+
+class CheckChange(unittest.TestCase):
+    def assertAllowed(self, register: int, raw: int, held: dict[int, int] = HELD) -> None:
+        p.check_change(register, raw, dict(held))
+
+    def assertRefused(self, register: int, raw: int, held: dict[int, int] = HELD) -> None:
+        with self.assertRaises(p.SettingRejected):
+            p.check_change(register, raw, dict(held))
+
+    def test_charge_voltages(self):
+        self.assertAllowed(324, 560)  # bulk 56.0, still above float 54.8
+        self.assertRefused(324, 540)  # bulk below float
+        self.assertAllowed(325, 540)
+        self.assertRefused(325, 570)  # float above bulk
+        self.assertRefused(324, 584, {**HELD, 323: 580})  # bulk at over-voltage protection
+
+    def test_bulk_and_float_need_user_battery_type(self):
+        agm = {**HELD, 322: 0}
+        self.assertRefused(324, 560, agm)
+        self.assertRefused(325, 540, agm)
+        self.assertAllowed(324, 564, agm)  # same value: nothing changes
+        self.assertAllowed(329, 440, agm)  # cut-off does not depend on the type
+
+    def test_transfer_voltages(self):
+        self.assertAllowed(329, 440)  # cut-off 44.0 < back-to-grid 46.0
+        self.assertRefused(329, 460)  # cut-off equal to back-to-grid
+        self.assertRefused(327, 420)  # back-to-grid equal to cut-off
+        self.assertAllowed(326, 500)  # back-to-battery 50.0 between grid 46.0 and bulk 56.4
+        self.assertRefused(326, 460)  # back-to-battery equal to back-to-grid
+        self.assertRefused(326, 570)  # back-to-battery above bulk
+        with_back = {**HELD, 326: 500}
+        self.assertRefused(327, 500, with_back)
+        self.assertAllowed(327, 480, with_back)
+        self.assertAllowed(326, 0, with_back)  # back to FUL
+        self.assertAllowed(327, 540)  # FUL: no back-to-battery voltage to stay under
+
+    def test_charge_currents(self):
+        self.assertAllowed(333, 800)
+        self.assertRefused(333, 800, {**HELD, 332: 600})
+        self.assertRefused(332, 400)  # below the 50 A grid limit
+        self.assertAllowed(332, 500)
+
+    def test_existing_inconsistency_does_not_block_other_changes(self):
+        odd = {**HELD, 325: 570}  # float already above bulk (set on the panel)
+        self.assertAllowed(329, 440, odd)
+        self.assertAllowed(325, 540, odd)  # the fix itself
+        self.assertAllowed(324, 580, odd)  # also resolves it
+        self.assertRefused(329, 460, odd)  # a new conflict is still refused
+
 
 if __name__ == "__main__":
     unittest.main()

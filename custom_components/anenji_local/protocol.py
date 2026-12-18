@@ -200,12 +200,9 @@ FIRMWARE_REGISTERS = 8
 
 SUPPORTED_PROTOCOLS = (1, 2, 11)
 
-REG_MAX_AC_CHARGE_CURRENT = 333  # 0.1 A units
-MAX_AC_CHARGE_MIN_A = 2
-MAX_AC_CHARGE_MAX_A = 80
-
 FAULT_START, FAULT_COUNT = 100, 2
 TELEMETRY_START, TELEMETRY_COUNT = 201, 32  # 201..232
+SETTINGS_FIRST, SETTINGS_LAST = 300, 343
 SETTINGS_BLOCKS = ((300, 22), (322, 22))  # 300..343
 
 OPERATING_MODES = {
@@ -282,3 +279,175 @@ def decode_settings(words: list[int]) -> dict[str, object]:
         "soc_back_to_battery": r(342),
         "soc_cutoff": r(343),
     }
+
+
+def settings_by_register(words: list[int]) -> dict[int, int]:
+    """Raw words of registers 300..343, keyed by register."""
+    if len(words) != SETTINGS_LAST - SETTINGS_FIRST + 1:
+        raise ProtocolError(f"expected {SETTINGS_LAST - SETTINGS_FIRST + 1} settings words, got {len(words)}")
+    return {SETTINGS_FIRST + i: word for i, word in enumerate(words)}
+
+
+def settings_words(held: dict[int, int]) -> list[int]:
+    return [held[register] for register in range(SETTINGS_FIRST, SETTINGS_LAST + 1)]
+
+
+# ── Writable settings ───────────────────────────────────────────────────────
+#
+# Written on hardware only for device type 0x3700 (protocol 1); see const.py.
+# The limits below are conservative bounds for a 48 V battery bank: no source
+# documents the inverter's own limits for this model. The inverter still
+# enforces its own (it answers exception 0x03), and every write is read back.
+
+SCALE = 10  # voltages and currents are stored in 0.1 V / 0.1 A units
+REG_BATTERY_TYPE = 322
+REG_BATTERY_OVERVOLTAGE = 323
+BATTERY_TYPE_USER = 2  # bulk/float voltages only apply to the user-defined type
+
+
+class SettingRejected(ValueError):
+    """A requested setting value fails a range, step or consistency check."""
+
+
+@dataclass(frozen=True)
+class NumberSetting:
+    key: str  # also the decode_settings() key and the translation key
+    register: int
+    label: str  # for error messages
+    unit: str
+    minimum: float
+    maximum: float
+    step: float
+    # 0 is a valid special value: register 326 = 0 means "FUL", i.e. return to
+    # battery only once it is fully charged.
+    zero_allowed: bool = False
+
+
+@dataclass(frozen=True)
+class SelectSetting:
+    key: str
+    register: int
+    label: str
+    options: dict[int, str]  # raw value -> option key
+    # Register protocols for which these option meanings are known. Protocol 2
+    # numbers its priorities differently, so it gets no labels.
+    protocols: tuple[int, ...]
+
+
+NUMBER_SETTINGS: tuple[NumberSetting, ...] = (
+    NumberSetting("max_ac_charge_current", 333, "Max grid charge current", "A", 2, 80, 1),
+    NumberSetting("max_charge_current", 332, "Max charge current", "A", 10, 120, 1),
+    NumberSetting("bulk_charge_voltage", 324, "Bulk charge voltage", "V", 48.0, 58.4, 0.1),
+    NumberSetting("float_charge_voltage", 325, "Float charge voltage", "V", 48.0, 58.4, 0.1),
+    NumberSetting(
+        "back_to_battery_voltage", 326, "Back-to-battery voltage", "V", 48.0, 58.4, 0.1,
+        zero_allowed=True,
+    ),
+    NumberSetting("back_to_grid_voltage", 327, "Back-to-grid voltage", "V", 44.0, 56.0, 0.1),
+    NumberSetting("low_dc_cutoff_voltage", 329, "Low battery cut-off voltage", "V", 40.0, 48.0, 0.1),
+)
+
+SELECT_SETTINGS: tuple[SelectSetting, ...] = (
+    SelectSetting(
+        "output_priority", 301, "Output source priority",
+        {0: "uti", 1: "sol", 2: "sbu", 3: "sub"}, (1, 11),
+    ),
+    SelectSetting(
+        "charger_priority", 331, "Charger source priority",
+        {1: "cso", 2: "snu", 3: "oso"}, (1, 11),
+    ),
+)
+
+
+def number_to_raw(setting: NumberSetting, value: float) -> int:
+    """Range and step check; returns the raw register value."""
+    scaled = value * SCALE
+    raw = round(scaled)
+    step = round(setting.step * SCALE)
+    if abs(scaled - raw) > 1e-6 or raw % step:
+        raise SettingRejected(f"{setting.label} must be set in steps of {setting.step:g} {setting.unit}")
+    low, high = round(setting.minimum * SCALE), round(setting.maximum * SCALE)
+    if low <= raw <= high or (setting.zero_allowed and raw == 0):
+        return raw
+    zero = "0 (switch back only when the battery is full) or " if setting.zero_allowed else ""
+    fmt = ".1f" if setting.unit == "V" else "g"
+    raise SettingRejected(
+        f"{setting.label} must be {zero}{setting.minimum:{fmt}}-{setting.maximum:{fmt}} {setting.unit}"
+    )
+
+
+def option_to_raw(setting: SelectSetting, option: str) -> int:
+    for raw, name in setting.options.items():
+        if name == option:
+            return raw
+    raise SettingRejected(f"{setting.label}: unknown option {option!r}")
+
+
+def raw_to_option(setting: SelectSetting, raw: int | None) -> str | None:
+    return None if raw is None else setting.options.get(raw)
+
+
+def _volts(raw: int) -> str:
+    return f"{raw / SCALE:.1f} V"
+
+
+def _amps(raw: int) -> str:
+    return f"{raw / SCALE:.0f} A"
+
+
+def _violations(v: dict[int, int]) -> dict[str, str]:
+    """Rules between related settings, keyed by rule. `v` = register -> raw."""
+    found: dict[str, str] = {}
+    bulk, float_, back_battery, back_grid, cutoff = v[324], v[325], v[326], v[327], v[329]
+    if float_ > bulk:
+        found["float_le_bulk"] = (
+            f"float charge voltage ({_volts(float_)}) can't be above bulk ({_volts(bulk)})"
+        )
+    overvoltage = v.get(REG_BATTERY_OVERVOLTAGE, 0)
+    if overvoltage and bulk >= overvoltage:
+        found["bulk_lt_overvoltage"] = (
+            f"bulk charge voltage ({_volts(bulk)}) must stay below the battery "
+            f"over-voltage protection ({_volts(overvoltage)})"
+        )
+    if cutoff >= back_grid:
+        found["cutoff_lt_back_grid"] = (
+            f"low battery cut-off ({_volts(cutoff)}) must be below back-to-grid ({_volts(back_grid)})"
+        )
+    if back_battery:  # 0 = "FUL", which has no voltage to compare
+        if back_grid >= back_battery:
+            found["back_grid_lt_back_battery"] = (
+                f"back-to-grid ({_volts(back_grid)}) must be below back-to-battery "
+                f"({_volts(back_battery)})"
+            )
+        if back_battery > bulk:
+            found["back_battery_le_bulk"] = (
+                f"back-to-battery ({_volts(back_battery)}) can't be above bulk ({_volts(bulk)})"
+            )
+    if v[333] > v[332]:
+        found["ac_le_total"] = (
+            f"max grid charge current ({_amps(v[333])}) can't exceed max charge current "
+            f"({_amps(v[332])})"
+        )
+    return found
+
+
+def check_change(register: int, raw: int, held: dict[int, int]) -> None:
+    """Refuse a change that conflicts with the inverter's other settings.
+
+    `held` is what the inverter holds right now (read just before the write).
+    Only conflicts the change would CREATE are refused: if the inverter is
+    already configured inconsistently, unrelated changes and fixes still work.
+    """
+    if register in (324, 325) and raw != held[register]:
+        battery_type = held[REG_BATTERY_TYPE]
+        if battery_type != BATTERY_TYPE_USER:
+            raise SettingRejected(
+                "Bulk and float voltages can only be changed with battery type USR "
+                f"(user-defined); the inverter reports {BATTERY_TYPE.get(battery_type, battery_type)}"
+            )
+    before = _violations(held)
+    after = _violations({**held, register: raw})
+    new = [message for rule, message in after.items() if rule not in before]
+    if new:
+        message = "; ".join(new)
+        raise SettingRejected(f"Not allowed: {message[0].upper()}{message[1:]}")

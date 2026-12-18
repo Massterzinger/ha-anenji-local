@@ -145,17 +145,9 @@ SENSORS: tuple[SensorEntityDescription, ...] = (
     _celsius("dcdc_temperature"),
     _celsius("inverter_temperature"),
     SensorEntityDescription(key="fault_code", translation_key="fault_code", entity_category=DIAG),
-    # Settings (read-only, refreshed every 5 minutes)
-    _text("output_priority"),
-    _text("charger_priority"),
+    # Settings that are only read (refreshed every 5 minutes). The ones that
+    # can be changed are number and select entities (number.py, select.py).
     _text("battery_type"),
-    _volt("bulk_charge_voltage", entity_category=DIAG, state_class=None),
-    _volt("float_charge_voltage", entity_category=DIAG, state_class=None),
-    _volt("back_to_grid_voltage", entity_category=DIAG, state_class=None),
-    _volt("back_to_battery_voltage", entity_category=DIAG, state_class=None),
-    _volt("low_dc_cutoff_voltage", entity_category=DIAG, state_class=None),
-    _amp("max_charge_current", entity_category=DIAG, state_class=None),
-    # max_ac_charge_current is a number entity (number.py): it can be changed.
     _percent("soc_back_to_grid", entity_category=DIAG),
     _percent("soc_back_to_battery", entity_category=DIAG),
     _percent("soc_cutoff", entity_category=DIAG),

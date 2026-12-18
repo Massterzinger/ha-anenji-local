@@ -1,16 +1,55 @@
-"""The one writable setting: max grid (AC) charge current."""
+"""Writable numeric settings: charge currents and battery voltages.
+
+Every change is checked (range, step, consistency with the other settings as
+read just before the write), written with FC16 and read back. See
+coordinator.py and protocol.NUMBER_SETTINGS.
+"""
 
 from __future__ import annotations
 
-from homeassistant.components.number import NumberDeviceClass, NumberEntity, NumberMode
-from homeassistant.const import EntityCategory, UnitOfElectricCurrent
+from dataclasses import dataclass
+
+from homeassistant.components.number import (
+    NumberDeviceClass,
+    NumberEntity,
+    NumberEntityDescription,
+    NumberMode,
+)
+from homeassistant.const import EntityCategory, UnitOfElectricCurrent, UnitOfElectricPotential
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from . import AnenjiConfigEntry
 from .coordinator import AnenjiCoordinator
-from .protocol import MAX_AC_CHARGE_MAX_A, MAX_AC_CHARGE_MIN_A
+from .protocol import NUMBER_SETTINGS, SCALE, NumberSetting
+
+
+@dataclass(frozen=True, kw_only=True)
+class AnenjiNumberDescription(NumberEntityDescription):
+    setting: NumberSetting
+
+
+def _describe(setting: NumberSetting) -> AnenjiNumberDescription:
+    volts = setting.unit == "V"
+    return AnenjiNumberDescription(
+        key=setting.key,
+        translation_key=setting.key,
+        setting=setting,
+        device_class=NumberDeviceClass.VOLTAGE if volts else NumberDeviceClass.CURRENT,
+        native_unit_of_measurement=(
+            UnitOfElectricPotential.VOLT if volts else UnitOfElectricCurrent.AMPERE
+        ),
+        native_min_value=0 if setting.zero_allowed else setting.minimum,
+        native_max_value=setting.maximum,
+        native_step=setting.step,
+        # A box, not a slider: no accidental drags across battery voltages.
+        mode=NumberMode.BOX,
+        entity_category=EntityCategory.CONFIG,
+    )
+
+
+DESCRIPTIONS = tuple(_describe(setting) for setting in NUMBER_SETTINGS)
 
 
 async def async_setup_entry(
@@ -18,39 +57,36 @@ async def async_setup_entry(
     entry: AnenjiConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    async_add_entities([AnenjiMaxAcChargeCurrent(entry.runtime_data)])
+    coordinator = entry.runtime_data
+    async_add_entities(AnenjiSettingNumber(coordinator, description) for description in DESCRIPTIONS)
 
 
-class AnenjiMaxAcChargeCurrent(CoordinatorEntity[AnenjiCoordinator], NumberEntity):
+class AnenjiSettingNumber(CoordinatorEntity[AnenjiCoordinator], NumberEntity):
     _attr_has_entity_name = True
-    _attr_translation_key = "max_ac_charge_current"
-    _attr_device_class = NumberDeviceClass.CURRENT
-    _attr_native_unit_of_measurement = UnitOfElectricCurrent.AMPERE
-    _attr_native_min_value = MAX_AC_CHARGE_MIN_A
-    _attr_native_max_value = MAX_AC_CHARGE_MAX_A
-    _attr_native_step = 1
-    _attr_mode = NumberMode.BOX
-    _attr_entity_category = EntityCategory.CONFIG
+    entity_description: AnenjiNumberDescription
 
-    def __init__(self, coordinator: AnenjiCoordinator) -> None:
+    def __init__(self, coordinator: AnenjiCoordinator, description: AnenjiNumberDescription) -> None:
         super().__init__(coordinator)
-        self._attr_unique_id = f"{coordinator.config_entry.entry_id}_max_ac_charge_current"
+        self.entity_description = description
+        # Same scheme as 0.3.0's max_ac_charge_current, so that entity keeps its id.
+        self._attr_unique_id = f"{coordinator.config_entry.entry_id}_{description.key}"
         self._attr_device_info = coordinator.device_info
 
     @property
     def available(self) -> bool:
-        # Unavailable on inverter models not verified for writes (see const.py).
+        # Shown on every supported inverter; changing it is refused (with a
+        # clear error) on models not verified for writes.
         return (
             super().available
             and self.coordinator.data is not None
             and self.coordinator.link.connected
-            and self.coordinator.writes_allowed
+            and self.entity_description.setting.register in self.coordinator.settings_raw
         )
 
     @property
     def native_value(self) -> float | None:
-        data = self.coordinator.data
-        return None if data is None else data.get("max_ac_charge_current")
+        raw = self.coordinator.settings_raw.get(self.entity_description.setting.register)
+        return None if raw is None else raw / SCALE
 
     async def async_set_native_value(self, value: float) -> None:
-        await self.coordinator.async_set_max_ac_charge_current(value)
+        await self.coordinator.async_set_number(self.entity_description.setting, value)

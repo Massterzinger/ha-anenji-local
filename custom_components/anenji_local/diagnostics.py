@@ -45,4 +45,6 @@ async def async_get_config_entry_diagnostics(
         "last_write_result": coordinator.last_write_result,
         "last_update_success": coordinator.last_update_success,
         "data": coordinator.data,
+        # Raw settings words help map a new inverter model's registers.
+        "settings_registers": {str(reg): raw for reg, raw in coordinator.settings_raw.items()},
     }

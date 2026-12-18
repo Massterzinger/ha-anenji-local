@@ -22,9 +22,6 @@ from .protocol import (
     FAULT_COUNT,
     FAULT_START,
     FIRMWARE_REGISTERS,
-    MAX_AC_CHARGE_MAX_A,
-    MAX_AC_CHARGE_MIN_A,
-    REG_MAX_AC_CHARGE_CURRENT,
     REG_DEVICE_TYPE,
     REG_FIRMWARE,
     REG_PROTOCOL,
@@ -34,15 +31,24 @@ from .protocol import (
     SUPPORTED_PROTOCOLS,
     TELEMETRY_COUNT,
     TELEMETRY_START,
+    NumberSetting,
+    SelectSetting,
+    SettingRejected,
+    check_change,
     decode_faults,
     decode_settings,
     decode_telemetry,
+    number_to_raw,
+    option_to_raw,
+    settings_by_register,
+    settings_words,
     words_to_ascii,
 )
 
 _LOGGER = logging.getLogger(__name__)
 
-# Settings live in the inverter's non-volatile memory: no rapid-fire writes.
+# Settings live in the inverter's non-volatile memory: no rapid-fire writes
+# to the same setting.
 WRITE_COOLDOWN_S = 10.0
 
 
@@ -73,11 +79,14 @@ class AnenjiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             model="Hybrid inverter (EyBond Wi-Fi, local)",
         )
         self._settings: dict[str, Any] = {}
+        self._settings_raw: dict[int, int] = {}
         self._settings_at = 0.0
         self._identity_applied: Identity | None = None
         self._warned_protocol: int | None = None
-        self._write_lock = asyncio.Lock()
-        self._last_write = 0.0
+        # Held while settings are read or written, so a poll can't store a
+        # settings read that started before a write finished.
+        self._settings_lock = asyncio.Lock()
+        self._last_write: dict[int, float] = {}
         self._warned_unverified = False
         self.last_write_result: str | None = None
 
@@ -85,6 +94,11 @@ class AnenjiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def identity(self) -> Identity | None:
         """The last identity read from the inverter (kept across reconnects)."""
         return self._identity_applied
+
+    @property
+    def settings_raw(self) -> dict[int, int]:
+        """Raw words of the settings registers 300..343, as last read."""
+        return self._settings_raw
 
     @property
     def writes_allowed(self) -> bool:
@@ -119,8 +133,8 @@ class AnenjiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if identity.device_type not in VERIFIED_WRITE_DEVICE_TYPES and not self._warned_unverified:
             self._warned_unverified = True
             _LOGGER.info(
-                "inverter device type 0x%04X is not yet verified for writes, so the max grid "
-                "charge current control stays unavailable; readings are not affected",
+                "inverter device type 0x%04X is not yet verified for writes, so its settings "
+                "can be read but not changed; readings are not affected",
                 identity.device_type,
             )
         # Creates-or-updates this entry's own device; no lookup needed.
@@ -159,71 +173,98 @@ class AnenjiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
             data.update(decode_faults(await session.read_registers(FAULT_START, FAULT_COUNT)))
 
-            now = time.monotonic()
-            if not self._settings or now - self._settings_at >= SETTINGS_INTERVAL_S:
-                words: list[int] = []
-                for start, count in SETTINGS_BLOCKS:
-                    words += await session.read_registers(start, count)
-                self._settings = decode_settings(words)
-                self._settings_at = now
+            if self._settings_stale():
+                async with self._settings_lock:
+                    if self._settings_stale():  # a write may have just refreshed them
+                        await self._read_settings(session)
             data.update(self._settings)
         except LinkError as err:
             raise UpdateFailed(str(err)) from err
         return data
 
-    async def async_set_max_ac_charge_current(self, amps: float) -> None:
-        """Write the max grid (AC) charge current, then read it back."""
-        if not MAX_AC_CHARGE_MIN_A <= amps <= MAX_AC_CHARGE_MAX_A:
-            raise ServiceValidationError(
-                f"Max grid charge current must be {MAX_AC_CHARGE_MIN_A}-{MAX_AC_CHARGE_MAX_A} A"
-            )
-        total = self._settings.get("max_charge_current")
-        if total is None:
-            raise HomeAssistantError("Inverter settings not read yet; try again shortly")
-        if amps > total:
-            raise ServiceValidationError(
-                f"Max grid charge current can't exceed the max total charge current ({total} A)"
-            )
+    def _settings_stale(self) -> bool:
+        return not self._settings or time.monotonic() - self._settings_at >= SETTINGS_INTERVAL_S
+
+    async def _read_settings(self, session: Session) -> None:
+        """Read registers 300..343. Call with the settings lock held."""
+        words: list[int] = []
+        for start, count in SETTINGS_BLOCKS:
+            words += await session.read_registers(start, count)
+        self._store_settings(settings_by_register(words))
+
+    def _store_settings(self, raw: dict[int, int]) -> None:
+        self._settings_raw = raw
+        self._settings = decode_settings(settings_words(raw))
+        self._settings_at = time.monotonic()
+
+    def _publish_settings(self) -> None:
+        if self.data is not None:
+            self.async_set_updated_data({**self.data, **self._settings})
+
+    def _writable_session(self, protocols: tuple[int, ...] = SUPPORTED_PROTOCOLS) -> Session:
         session = self.link.session
         identity = session.identity if session is not None and not session.closed else None
-        if identity is None or identity.protocol not in SUPPORTED_PROTOCOLS:  # type: ignore[attr-defined]
+        if identity is None or identity.protocol not in protocols:  # type: ignore[attr-defined]
             raise HomeAssistantError("The inverter is not connected and identified right now")
         if identity.device_type not in VERIFIED_WRITE_DEVICE_TYPES:  # type: ignore[attr-defined]
             raise HomeAssistantError(
-                "Writing is not verified for this inverter model "
-                f"(device type 0x{identity.device_type:04X})"  # type: ignore[attr-defined]
+                "Changing settings is not verified for this inverter model "
+                f"(device type 0x{identity.device_type:04X}); readings are not affected"  # type: ignore[attr-defined]
             )
+        return session  # type: ignore[return-value]
 
-        wanted = round(amps * 10)
-        async with self._write_lock:
+    async def async_set_number(self, setting: NumberSetting, value: float) -> None:
+        try:
+            raw = number_to_raw(setting, value)
+        except SettingRejected as err:
+            raise ServiceValidationError(str(err)) from err
+        await self._write_setting(self._writable_session(), setting.register, raw, setting.label)
+
+    async def async_set_option(self, setting: SelectSetting, option: str) -> None:
+        try:
+            raw = option_to_raw(setting, option)
+        except SettingRejected as err:
+            raise ServiceValidationError(str(err)) from err
+        session = self._writable_session(setting.protocols)
+        await self._write_setting(session, setting.register, raw, setting.label)
+
+    async def _write_setting(self, session: Session, register: int, wanted: int, label: str) -> None:
+        """Re-read all settings, check the change against them, write it, read it back."""
+        async with self._settings_lock:
             try:
-                held = (await session.read_registers(REG_MAX_AC_CHARGE_CURRENT, 1))[0]
-                if held != wanted:
-                    wait = WRITE_COOLDOWN_S - (time.monotonic() - self._last_write)
-                    if wait > 0:
-                        raise HomeAssistantError(
-                            f"Changed moments ago; try again in {wait:.0f} s"
-                        )
-                    self._last_write = time.monotonic()
-                    _LOGGER.info(
-                        "setting max grid charge current %.1f A -> %.1f A", held / 10, wanted / 10
+                # Fresh values: someone may have changed a setting on the
+                # inverter's own panel since the last poll.
+                await self._read_settings(session)
+                held = self._settings_raw[register]
+                if held == wanted:
+                    self.last_write_result = f"unchanged: register {register} already {held}"
+                    self._publish_settings()
+                    return
+                try:
+                    check_change(register, wanted, self._settings_raw)
+                except SettingRejected as err:
+                    self._publish_settings()
+                    raise ServiceValidationError(str(err)) from err
+                wait = WRITE_COOLDOWN_S - (time.monotonic() - self._last_write.get(register, -1e9))
+                if wait > 0:
+                    raise HomeAssistantError(
+                        f"{label} was changed moments ago; try again in {wait:.0f} s"
                     )
-                    await session.write_register(REG_MAX_AC_CHARGE_CURRENT, wanted)
-                    held = (await session.read_registers(REG_MAX_AC_CHARGE_CURRENT, 1))[0]
+                self._last_write[register] = time.monotonic()
+                _LOGGER.info("changing %s: register %d, %d -> %d", label, register, held, wanted)
+                await session.write_register(register, wanted)
+                held = (await session.read_registers(register, 1))[0]
             except WriteRefused as err:
-                self.last_write_result = f"refused (code 0x{err.code:02X}): {err}"
-                raise HomeAssistantError(f"Not changed: {err}") from err
+                self.last_write_result = f"register {register} refused (code 0x{err.code:02X}): {err}"
+                raise HomeAssistantError(f"{label} not changed: {err}") from err
             except LinkError as err:
-                self.last_write_result = f"unconfirmed: {err}"
+                self.last_write_result = f"register {register} unconfirmed: {err}"
                 self._settings_at = 0.0  # re-read everything on the next poll
                 raise HomeAssistantError(f"Could not confirm the change: {err}") from err
+            self._store_settings({**self._settings_raw, register: held})
 
-        self._settings["max_ac_charge_current"] = round(held / 10, 1)
-        if self.data is not None:
-            self.async_set_updated_data({**self.data, **self._settings})
+        self._publish_settings()
         if held != wanted:
-            self.last_write_result = f"not applied: wanted {wanted}, inverter holds {held}"
-            raise HomeAssistantError(
-                f"The inverter kept {held / 10:.1f} A instead of {wanted / 10:.1f} A"
-            )
-        self.last_write_result = f"verified: register 333 = {held}"
+            self.last_write_result = f"register {register} not applied: wanted {wanted}, holds {held}"
+            raise HomeAssistantError(f"The inverter did not apply the new {label.lower()}")
+        self.last_write_result = f"verified: register {register} = {held}"

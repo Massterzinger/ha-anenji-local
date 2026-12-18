@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "Anenji inverter (local)",
-        "description": "Reads the inverter through its EyBond/SmartESS Wi-Fi stick on your local network. The stick is asked to connect to Home Assistant instead of the vendor cloud, so the SmartESS app stops receiving data. The only setting it can change is the max grid charge current, and only on verified inverter models.",
+        "description": "Reads the inverter through its EyBond/SmartESS Wi-Fi stick on your local network. The stick is asked to connect to Home Assistant instead of the vendor cloud, so the SmartESS app stops receiving data. Source priorities, charge currents and battery voltages can be changed only on verified inverter models, and every change is read back.",
         "data": {
           "host": "Wi-Fi stick IP address",
           "port": "Local TCP port to listen on",
@@ -43,7 +43,32 @@
       "problem": { "name": "Problem" }
     },
     "number": {
-      "max_ac_charge_current": { "name": "Max grid charge current" }
+      "max_ac_charge_current": { "name": "Max grid charge current" },
+      "max_charge_current": { "name": "Max charge current" },
+      "bulk_charge_voltage": { "name": "Bulk charge voltage" },
+      "float_charge_voltage": { "name": "Float charge voltage" },
+      "back_to_battery_voltage": { "name": "Back-to-battery voltage" },
+      "back_to_grid_voltage": { "name": "Back-to-grid voltage" },
+      "low_dc_cutoff_voltage": { "name": "Low battery cut-off voltage" }
+    },
+    "select": {
+      "output_priority": {
+        "name": "Output source priority",
+        "state": {
+          "uti": "Utility first (UTI)",
+          "sol": "Solar first (SOL)",
+          "sbu": "Solar, battery, utility (SBU)",
+          "sub": "Solar, utility, battery (SUB)"
+        }
+      },
+      "charger_priority": {
+        "name": "Charger source priority",
+        "state": {
+          "cso": "Solar first (CSO)",
+          "snu": "Solar and utility (SNU)",
+          "oso": "Solar only (OSO)"
+        }
+      }
     },
     "sensor": {
       "operating_mode": {
@@ -81,15 +106,7 @@
       "dcdc_temperature": { "name": "DC-DC temperature" },
       "inverter_temperature": { "name": "Inverter temperature" },
       "fault_code": { "name": "Fault code" },
-      "output_priority": { "name": "Output source priority" },
-      "charger_priority": { "name": "Charger source priority" },
       "battery_type": { "name": "Battery type" },
-      "bulk_charge_voltage": { "name": "Bulk charge voltage" },
-      "float_charge_voltage": { "name": "Float charge voltage" },
-      "back_to_grid_voltage": { "name": "Back-to-grid voltage" },
-      "back_to_battery_voltage": { "name": "Back-to-battery voltage" },
-      "low_dc_cutoff_voltage": { "name": "Low battery cut-off voltage" },
-      "max_charge_current": { "name": "Max charge current" },
       "soc_back_to_grid": { "name": "SOC back to grid" },
       "soc_back_to_battery": { "name": "SOC back to battery" },
       "soc_cutoff": { "name": "SOC cut-off" }

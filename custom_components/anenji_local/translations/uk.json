@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "Інвертор Anenji (локально)",
-        "description": "Читає інвертор через Wi-Fi модуль EyBond/SmartESS у локальній мережі. Модуль підключається до Home Assistant замість хмари виробника, тому застосунок SmartESS перестає отримувати дані. Єдине налаштування, яке можна змінити, — макс. струм заряду від мережі, і лише на перевірених моделях інверторів.",
+        "description": "Читає інвертор через Wi-Fi модуль EyBond/SmartESS у локальній мережі. Модуль підключається до Home Assistant замість хмари виробника, тому застосунок SmartESS перестає отримувати дані. Пріоритети джерел, струми заряду й напруги АКБ можна змінювати лише на перевірених моделях інверторів, і кожна зміна перевіряється зворотним читанням.",
         "data": {
           "host": "IP-адреса Wi-Fi модуля",
           "port": "Локальний TCP-порт для прослуховування",
@@ -43,7 +43,32 @@
       "problem": { "name": "Проблема" }
     },
     "number": {
-      "max_ac_charge_current": { "name": "Макс. струм заряду від мережі" }
+      "max_ac_charge_current": { "name": "Макс. струм заряду від мережі" },
+      "max_charge_current": { "name": "Макс. струм заряду" },
+      "bulk_charge_voltage": { "name": "Напруга заряду (bulk)" },
+      "float_charge_voltage": { "name": "Напруга підтримки (float)" },
+      "back_to_battery_voltage": { "name": "Напруга повернення на АКБ" },
+      "back_to_grid_voltage": { "name": "Напруга переходу на мережу" },
+      "low_dc_cutoff_voltage": { "name": "Напруга відсічки АКБ" }
+    },
+    "select": {
+      "output_priority": {
+        "name": "Пріоритет джерела виходу",
+        "state": {
+          "uti": "Спершу мережа (UTI)",
+          "sol": "Спершу сонце (SOL)",
+          "sbu": "Сонце, АКБ, мережа (SBU)",
+          "sub": "Сонце, мережа, АКБ (SUB)"
+        }
+      },
+      "charger_priority": {
+        "name": "Пріоритет джерела заряду",
+        "state": {
+          "cso": "Спершу сонце (CSO)",
+          "snu": "Сонце й мережа (SNU)",
+          "oso": "Лише сонце (OSO)"
+        }
+      }
     },
     "sensor": {
       "operating_mode": {
@@ -81,15 +106,7 @@
       "dcdc_temperature": { "name": "Температура DC-DC" },
       "inverter_temperature": { "name": "Температура інвертора" },
       "fault_code": { "name": "Код аварії" },
-      "output_priority": { "name": "Пріоритет джерела виходу" },
-      "charger_priority": { "name": "Пріоритет джерела заряду" },
       "battery_type": { "name": "Тип АКБ" },
-      "bulk_charge_voltage": { "name": "Напруга заряду (bulk)" },
-      "float_charge_voltage": { "name": "Напруга підтримки (float)" },
-      "back_to_grid_voltage": { "name": "Напруга переходу на мережу" },
-      "back_to_battery_voltage": { "name": "Напруга повернення на АКБ" },
-      "low_dc_cutoff_voltage": { "name": "Напруга відсічки АКБ" },
-      "max_charge_current": { "name": "Макс. струм заряду" },
       "soc_back_to_grid": { "name": "SOC переходу на мережу" },
       "soc_back_to_battery": { "name": "SOC повернення на АКБ" },
       "soc_cutoff": { "name": "SOC відсічки" }
