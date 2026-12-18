@@ -1,0 +1,98 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Anenji inverter (local)",
+        "description": "Reads the inverter through its EyBond/SmartESS Wi-Fi stick on your local network. The stick is asked to connect to Home Assistant instead of the vendor cloud, so the SmartESS app stops receiving data. The only setting it can change is the max grid charge current, and only on verified inverter models.",
+        "data": {
+          "host": "Wi-Fi stick IP address",
+          "port": "Local TCP port to listen on",
+          "scan_interval": "Poll interval (seconds)",
+          "advertised_ip": "Home Assistant address for the stick (optional)"
+        },
+        "data_description": {
+          "host": "Reserve this address in your router's DHCP settings: only this address is accepted.",
+          "advertised_ip": "Leave empty when Home Assistant uses host networking. In Docker bridge mode, enter the host's LAN address."
+        }
+      },
+      "reconfigure": {
+        "title": "Anenji inverter (local)",
+        "data": {
+          "host": "Wi-Fi stick IP address",
+          "port": "Local TCP port to listen on",
+          "scan_interval": "Poll interval (seconds)",
+          "advertised_ip": "Home Assistant address for the stick (optional)"
+        },
+        "data_description": {
+          "advertised_ip": "Leave empty when Home Assistant uses host networking. In Docker bridge mode, enter the host's LAN address."
+        }
+      }
+    },
+    "error": {
+      "invalid_host": "Enter the stick's private IPv4 address, e.g. 192.168.1.50.",
+      "invalid_advertised_ip": "Enter an IPv4 address, or leave the field empty."
+    },
+    "abort": {
+      "already_configured": "This stick is already configured.",
+      "reconfigure_successful": "Settings updated."
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "connected": { "name": "Wi-Fi stick connected" },
+      "problem": { "name": "Problem" }
+    },
+    "number": {
+      "max_ac_charge_current": { "name": "Max grid charge current" }
+    },
+    "sensor": {
+      "operating_mode": {
+        "name": "Operating mode",
+        "state": {
+          "power_on": "Power on",
+          "standby": "Standby",
+          "line": "Line (grid)",
+          "off_grid": "Off-grid (battery)",
+          "bypass": "Bypass",
+          "charging": "Charging",
+          "fault": "Fault"
+        }
+      },
+      "grid_voltage": { "name": "Grid voltage" },
+      "grid_frequency": { "name": "Grid frequency" },
+      "grid_power": { "name": "Grid power" },
+      "ac_charging_power": { "name": "Grid charging power" },
+      "output_voltage": { "name": "Output voltage" },
+      "output_current": { "name": "Output current" },
+      "output_frequency": { "name": "Output frequency" },
+      "load_power": { "name": "Load power" },
+      "load_apparent_power": { "name": "Load apparent power" },
+      "load_percent": { "name": "Load" },
+      "battery_voltage": { "name": "Battery voltage" },
+      "battery_current": { "name": "Battery current" },
+      "battery_net_current": { "name": "Battery net current" },
+      "battery_power": { "name": "Battery power" },
+      "battery_soc": { "name": "Battery state of charge" },
+      "pv_voltage": { "name": "PV voltage" },
+      "pv_current": { "name": "PV current" },
+      "pv_power": { "name": "PV power" },
+      "pv_charging_power": { "name": "PV charging power" },
+      "bus_voltage": { "name": "DC bus voltage" },
+      "dcdc_temperature": { "name": "DC-DC temperature" },
+      "inverter_temperature": { "name": "Inverter temperature" },
+      "fault_code": { "name": "Fault code" },
+      "output_priority": { "name": "Output source priority" },
+      "charger_priority": { "name": "Charger source priority" },
+      "battery_type": { "name": "Battery type" },
+      "bulk_charge_voltage": { "name": "Bulk charge voltage" },
+      "float_charge_voltage": { "name": "Float charge voltage" },
+      "back_to_grid_voltage": { "name": "Back-to-grid voltage" },
+      "back_to_battery_voltage": { "name": "Back-to-battery voltage" },
+      "low_dc_cutoff_voltage": { "name": "Low battery cut-off voltage" },
+      "max_charge_current": { "name": "Max charge current" },
+      "soc_back_to_grid": { "name": "SOC back to grid" },
+      "soc_back_to_battery": { "name": "SOC back to battery" },
+      "soc_cutoff": { "name": "SOC cut-off" }
+    }
+  }
+}

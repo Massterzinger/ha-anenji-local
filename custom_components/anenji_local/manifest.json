@@ -1,0 +1,12 @@
+{
+  "domain": "anenji_local",
+  "name": "Anenji Local (EyBond Wi-Fi)",
+  "codeowners": ["@Massterzinger"],
+  "config_flow": true,
+  "documentation": "https://github.com/Massterzinger/ha-anenji-local",
+  "integration_type": "device",
+  "iot_class": "local_polling",
+  "issue_tracker": "https://github.com/Massterzinger/ha-anenji-local/issues",
+  "requirements": [],
+  "version": "0.3.0"
+}

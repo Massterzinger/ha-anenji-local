@@ -1,0 +1,98 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Інвертор Anenji (локально)",
+        "description": "Читає інвертор через Wi-Fi модуль EyBond/SmartESS у локальній мережі. Модуль підключається до Home Assistant замість хмари виробника, тому застосунок SmartESS перестає отримувати дані. Єдине налаштування, яке можна змінити, — макс. струм заряду від мережі, і лише на перевірених моделях інверторів.",
+        "data": {
+          "host": "IP-адреса Wi-Fi модуля",
+          "port": "Локальний TCP-порт для прослуховування",
+          "scan_interval": "Інтервал опитування (секунди)",
+          "advertised_ip": "Адреса Home Assistant для модуля (необов'язково)"
+        },
+        "data_description": {
+          "host": "Закріпіть цю адресу в налаштуваннях DHCP роутера: приймаються підключення лише з неї.",
+          "advertised_ip": "Залиште порожнім, якщо Home Assistant працює в мережі хоста. У режимі Docker bridge вкажіть LAN-адресу хоста."
+        }
+      },
+      "reconfigure": {
+        "title": "Інвертор Anenji (локально)",
+        "data": {
+          "host": "IP-адреса Wi-Fi модуля",
+          "port": "Локальний TCP-порт для прослуховування",
+          "scan_interval": "Інтервал опитування (секунди)",
+          "advertised_ip": "Адреса Home Assistant для модуля (необов'язково)"
+        },
+        "data_description": {
+          "advertised_ip": "Залиште порожнім, якщо Home Assistant працює в мережі хоста. У режимі Docker bridge вкажіть LAN-адресу хоста."
+        }
+      }
+    },
+    "error": {
+      "invalid_host": "Вкажіть приватну IPv4-адресу модуля, напр. 192.168.1.50.",
+      "invalid_advertised_ip": "Вкажіть IPv4-адресу або залиште поле порожнім."
+    },
+    "abort": {
+      "already_configured": "Цей модуль уже налаштовано.",
+      "reconfigure_successful": "Налаштування оновлено."
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "connected": { "name": "Wi-Fi модуль підключено" },
+      "problem": { "name": "Проблема" }
+    },
+    "number": {
+      "max_ac_charge_current": { "name": "Макс. струм заряду від мережі" }
+    },
+    "sensor": {
+      "operating_mode": {
+        "name": "Режим роботи",
+        "state": {
+          "power_on": "Увімкнення",
+          "standby": "Очікування",
+          "line": "Від мережі",
+          "off_grid": "Автономно (від АКБ)",
+          "bypass": "Байпас",
+          "charging": "Заряджання",
+          "fault": "Аварія"
+        }
+      },
+      "grid_voltage": { "name": "Напруга мережі" },
+      "grid_frequency": { "name": "Частота мережі" },
+      "grid_power": { "name": "Потужність з мережі" },
+      "ac_charging_power": { "name": "Заряд від мережі" },
+      "output_voltage": { "name": "Вихідна напруга" },
+      "output_current": { "name": "Вихідний струм" },
+      "output_frequency": { "name": "Вихідна частота" },
+      "load_power": { "name": "Потужність навантаження" },
+      "load_apparent_power": { "name": "Повна потужність навантаження" },
+      "load_percent": { "name": "Завантаження" },
+      "battery_voltage": { "name": "Напруга АКБ" },
+      "battery_current": { "name": "Струм АКБ" },
+      "battery_net_current": { "name": "Сумарний струм АКБ" },
+      "battery_power": { "name": "Потужність АКБ" },
+      "battery_soc": { "name": "Заряд АКБ" },
+      "pv_voltage": { "name": "Напруга PV" },
+      "pv_current": { "name": "Струм PV" },
+      "pv_power": { "name": "Потужність PV" },
+      "pv_charging_power": { "name": "Заряд від PV" },
+      "bus_voltage": { "name": "Напруга DC-шини" },
+      "dcdc_temperature": { "name": "Температура DC-DC" },
+      "inverter_temperature": { "name": "Температура інвертора" },
+      "fault_code": { "name": "Код аварії" },
+      "output_priority": { "name": "Пріоритет джерела виходу" },
+      "charger_priority": { "name": "Пріоритет джерела заряду" },
+      "battery_type": { "name": "Тип АКБ" },
+      "bulk_charge_voltage": { "name": "Напруга заряду (bulk)" },
+      "float_charge_voltage": { "name": "Напруга підтримки (float)" },
+      "back_to_grid_voltage": { "name": "Напруга переходу на мережу" },
+      "back_to_battery_voltage": { "name": "Напруга повернення на АКБ" },
+      "low_dc_cutoff_voltage": { "name": "Напруга відсічки АКБ" },
+      "max_charge_current": { "name": "Макс. струм заряду" },
+      "soc_back_to_grid": { "name": "SOC переходу на мережу" },
+      "soc_back_to_battery": { "name": "SOC повернення на АКБ" },
+      "soc_cutoff": { "name": "SOC відсічки" }
+    }
+  }
+}
